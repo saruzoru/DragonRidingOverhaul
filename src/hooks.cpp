@@ -763,7 +763,13 @@ int StripParticleGravity(RE::NiAVObject* obj, int depth = 0) {
 }
 
 std::mutex g_headMutex;
-RE::NiPointer<RE::NiAVObject> g_headRoot, g_headBone, g_headMag, g_lipL, g_lipR, g_jaw;
+
+auto& g_headRoot = *new RE::NiPointer<RE::NiAVObject>();
+auto& g_headBone = *new RE::NiPointer<RE::NiAVObject>();
+auto& g_headMag = *new RE::NiPointer<RE::NiAVObject>();
+auto& g_lipL = *new RE::NiPointer<RE::NiAVObject>();
+auto& g_lipR = *new RE::NiPointer<RE::NiAVObject>();
+auto& g_jaw = *new RE::NiPointer<RE::NiAVObject>();
 bool HeadNodes(RE::TESObjectREFR* a_ref, RE::NiPointer<RE::NiAVObject>& a_head, RE::NiPointer<RE::NiAVObject>& a_mag) {
     auto* root = a_ref ? a_ref->Get3D(false) : nullptr;
     if (!root) return false;
@@ -2164,7 +2170,7 @@ struct OrderProbe {
     bool armed = false, decided = false;
     int n = 0, movedPre = 0, movedPost = 0;
 };
-OrderProbe g_order;
+OrderProbe& g_order = *new OrderProbe();
 bool PeekParticle(const RE::NiPoint3* positions, const RE::NiParticleInfo* info, int idx, RE::NiPoint3* pos, std::uint32_t* sig, float* speed, float* age) {
     __try {
         *pos = positions[idx];
@@ -2653,6 +2659,42 @@ void ExplosionUpdate(RE::Explosion* e, float dt) {
     }
 }
 
+std::uintptr_t g_doDamage = 0;
+
+float DifficultyCut() {
+    static constexpr std::array<const char*, 6> kNames = {"fDiffMultHPByPCVE", "fDiffMultHPByPCE", "fDiffMultHPByPCN",
+                                                          "fDiffMultHPByPCH", "fDiffMultHPByPCVH", "fDiffMultHPByPCL"};
+    auto* pl = RE::PlayerCharacter::GetSingleton();
+    auto* gs = RE::GameSettingCollection::GetSingleton();
+    if (!pl || !gs) return 1.0f;
+    const int diff = pl->GetGameStatsData().difficulty;
+    if (diff < 0 || diff >= static_cast<int>(kNames.size())) return 1.0f;
+    auto* s = gs->GetSetting(kNames[static_cast<std::size_t>(diff)]);
+    const float m = s ? s->GetFloat() : 1.0f;
+    return m > 0.01f && m < 1.0f ? m : 1.0f;
+}
+
+float RiddenDamageFactor(const Config& c) {
+    float f = std::clamp(c.dragonDamagePercent, 1.0f, 1000.0f) * 0.01f;
+    if (c.dragonFullDamage) f /= DifficultyCut();
+    return f;
+}
+
+bool DoDamage(RE::Actor* self, float damage, RE::Actor* source, bool dontAdjustDifficulty) {
+    if (source && self && damage > 0.0f && source != self) {
+        const RE::FormID ridden = Flight::Get().RiddenDragonID();
+        if (ridden != 0 && source->GetFormID() == ridden && !self->IsPlayerRef()) {
+            const float f = RiddenDamageFactor(CfgSnapshot());
+            if (f != 1.0f) {
+                static std::atomic<int> logged{0};
+                if (logged.fetch_add(1) < 5) spdlog::info("Dragon damage: {:.1f} x {:.2f} (difficulty cut {:.2f})", damage, f, DifficultyCut());
+                damage *= f;
+            }
+        }
+    }
+    return reinterpret_cast<bool (*)(RE::Actor*, float, RE::Actor*, bool)>(g_doDamage)(self, damage, source, dontAdjustDifficulty);
+}
+
 std::uintptr_t g_hitDataPopulate = 0;
 
 void HitDataPopulate(RE::HitData* self, RE::Actor* aggressor, RE::Actor* target, RE::InventoryEntryData* weapon, bool leftHand) {
@@ -2682,8 +2724,8 @@ void HitDataPopulate(RE::HitData* self, RE::Actor* aggressor, RE::Actor* target,
     }
     if (!self->flags.any(RE::HitData::Flag::kMeleeAttack)) return;
     const Config c = CfgSnapshot();
-    if (c.meleeDamageMult != 1.0f) {
-        const float mult = std::clamp(c.meleeDamageMult, 0.1f, 10.0f);
+    const float mult = std::clamp(c.meleeDamageMult, 0.1f, 10.0f) * (g_doDamage == 0 ? RiddenDamageFactor(c) : 1.0f);
+    if (mult != 1.0f) {
         self->totalDamage *= mult;
         self->physicalDamage *= mult;
     }
@@ -2716,8 +2758,9 @@ void CharWeaponSwing(RE::Actor* a) {
                 if (rMult != 1.0f) {
                     atk->data.strikeAngle = std::min(180.0f, savedStrikeAngle * rMult);
                 }
-                if (g_hitDataPopulate == 0 && c.meleeDamageMult != 1.0f) {
-                    atk->data.damageMult = savedDamageMult * std::clamp(c.meleeDamageMult, 0.1f, 10.0f);
+                const float dmg = std::clamp(c.meleeDamageMult, 0.1f, 10.0f) * (g_doDamage == 0 ? RiddenDamageFactor(c) : 1.0f);
+                if (g_hitDataPopulate == 0 && dmg != 1.0f) {
+                    atk->data.damageMult = savedDamageMult * dmg;
                     scaledDamageFallback = true;
                 }
             }
@@ -2768,13 +2811,12 @@ RE::ProjectileHandle* Launch(RE::ProjectileHandle* r, RE::Projectile::LaunchData
     const bool ourMountedDragon = (shPre.dragonID != 0 && d.shooter && d.shooter->GetFormID() == shPre.dragonID) && Flight::Get().ControlEnabled();
     const float ballSc = std::clamp(c.fireballScale, 0.1f, 3.0f);
     const float impactSc = std::clamp(c.fireballImpactScale, 0.1f, 3.0f);
+    const float allDmg = g_doDamage == 0 && ourMountedDragon ? RiddenDamageFactor(c) : 1.0f;
+    const float powerMult = (flame ? std::clamp(c.breathDamageMult, 0.1f, 20.0f) : missile ? std::clamp(c.fireballDamageMult, 0.1f, 20.0f) : 1.0f) *
+                            (flame || missile ? allDmg : 1.0f);
     if (ourMountedDragon) {
-        if (flame && c.breathDamageMult != 1.0f) {
-            d.power *= std::clamp(c.breathDamageMult, 0.1f, 20.0f);
-        } else if (missile) {
-            if (c.fireballDamageMult != 1.0f) {
-                d.power *= std::clamp(c.fireballDamageMult, 0.1f, 20.0f);
-            }
+        if (powerMult != 1.0f) d.power *= powerMult;
+        if (missile && !flame) {
             if (std::fabs(ballSc - 1.0f) >= 0.01f) {
                 d.scale = (d.scale > 0.01f ? d.scale : 1.0f) * ballSc;
             }
@@ -2799,7 +2841,7 @@ RE::ProjectileHandle* Launch(RE::ProjectileHandle* r, RE::Projectile::LaunchData
                 if (missile) NoteFireballLaunch(p.get(), d.origin);
                 if (flame) g_currentFlame = p->GetHandle().native_handle();
                 auto& rt = p->GetProjectileRuntimeData();
-                if ((flame && c.breathDamageMult != 1.0f) || (missile && c.fireballDamageMult != 1.0f)) {
+                if (powerMult != 1.0f) {
                     rt.power = d.power;
                 }
                 if (missile) {
@@ -3651,15 +3693,19 @@ void Install() {
         const REL::Relocation<std::uintptr_t> upd{RELOCATION_ID(35565, 36564)};
         const REL::Relocation<std::uintptr_t> draw{RELOCATION_ID(35556, 36555)};
         const std::uintptr_t drawSite = FindCallTo(upd.address(), 0x1400, draw.address(), REL::Module::IsAE() ? 0xA97 : -1);
-        const std::size_t scanStart = drawSite ? static_cast<std::size_t>(drawSite - upd.address() + 5) : (REL::Module::IsAE() ? 0x900 : 0x500);
-        const std::uintptr_t site = FindNullsubCall(upd.address(), scanStart, 0x1400, REL::Module::IsAE() ? 0xC26 : 0x748);
+        const bool newer = REL::Module::get().version() >= REL::Version(1, 7, 99, 0);
+
+        const std::size_t scanStart = drawSite ? static_cast<std::size_t>(drawSite - upd.address() + 5) : newer ? 0xAAE : (REL::Module::IsAE() ? 0x900 : 0x500);
+
+        const std::ptrdiff_t lateHint = !REL::Module::IsAE() ? 0x748 : newer ? 0xC38 : 0xC26;
+        const std::uintptr_t site = FindNullsubCall(upd.address(), scanStart, 0x1400, lateHint);
         if (site != 0) {
             g_lateOrig = SKSE::GetTrampoline().write_call<5>(site, LateThunk);
             Flight::Get().SetLateHooked(true);
             spdlog::info("Late-frame hook installed (Main::Update+{:#x}, after the actor jobs): rider seating", site - upd.address());
         } else {
-            spdlog::warn("Late-frame hook NOT installed: no nullsub call found in Main::Update - the rider is not re-seated after the actor jobs (the meters are driven from the draw hook instead) | at +{:#x}: {}", REL::Module::IsAE() ? 0xC26 : 0x748,
-                         DescribeCallSite(upd.address() + (REL::Module::IsAE() ? 0xC26 : 0x748)));
+            spdlog::warn("Late-frame hook NOT installed: no nullsub call found in Main::Update - the rider is not re-seated after the actor jobs (the meters are driven from the draw hook instead) | at +{:#x}: {}", lateHint,
+                         DescribeCallSite(upd.address() + lateHint));
         }
     }
     if (REL::Module::IsAE()) {
@@ -3677,6 +3723,8 @@ void Install() {
     g_launch = InstallDetour(launch.address(), reinterpret_cast<const void*>(&Launch), "Projectile::Launch");
     const REL::Relocation<std::uintptr_t> hitPop{RELOCATION_ID(42832, 44001)};
     g_hitDataPopulate = InstallDetour(hitPop.address(), reinterpret_cast<const void*>(&HitDataPopulate), "HitData::Populate");
+    const REL::Relocation<std::uintptr_t> doDamage{RELOCATION_ID(36345, 37335)};
+    InstallDetour(doDamage.address(), reinterpret_cast<const void*>(&DoDamage), "Actor::DoDamage", &g_doDamage);
     spdlog::info("Hooks installed (projectile aim {}, melee damage {}, Apocrypha tutorial override deferred to the first game load)",
                  g_launch ? "on" : "OFF - prologue mismatch",
                  g_hitDataPopulate ? "HitData::Populate" : "WeaponSwing fallback");

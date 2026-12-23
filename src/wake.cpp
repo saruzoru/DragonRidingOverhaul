@@ -16,7 +16,7 @@ struct Live {
     RE::BSEffectShaderProperty* prop = nullptr;
 };
 
-std::vector<Live> g_live;
+auto& g_live = *new std::vector<Live>();
 int g_logged = 0;
 
 RE::BSGeometry* FirstGeometry(RE::NiAVObject* o, int depth = 0) {

@@ -187,6 +187,8 @@ const std::vector<ParamInfo> g_params = {
     B(breathNoGravity, "Attacks", "Disable gravity on aimed breath so it flies straight where you aim"),
     F(downBreathPitchDeg, "Attacks", 15, 89, "Downward pitch angle for secondary breath below (degrees down; 55 = forward-down, 90 = straight down)"),
     F(downBreathSpeed, "Attacks", 500, 10000, "Speed for forward-down breath projectiles (units/s)"),
+    F(dragonDamagePercent, "Attacks", 10, 500, "All damage your dragon does while you ride it, in percent (100 = normal)"),
+    B(dragonFullDamage, "Attacks", "The game's difficulty does not cut your dragon's damage while you ride it (on Expert, Master and Legendary it otherwise does)"),
     F(breathDamageMult, "Attacks", 0.5f, 5.0f, "Breath attack damage multiplier while riding a dragon (never affects wild dragons)"),
     F(fireballDamageMult, "Attacks", 0.1f, 5.0f, "Fireball attack damage multiplier while riding a dragon (never affects wild dragons)"),
     F(fireballScale, "Attacks", 0.2f, 2.0f, "Fireball/Ice Storm projectile visual size multiplier while riding a dragon"),

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(DragonFlight VERSION 1.8.0 LANGUAGES CXX)
+project(DragonFlight VERSION 1.9.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

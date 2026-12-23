@@ -240,6 +240,8 @@ public:
 
     std::uint64_t LastStepTick() const { return m_lastStepTick; }
     static bool WorldFrozen();
+    static bool FreeCamera();
+    void ReadAim(const RE::Actor* d);
     RE::NiPoint3 LastSetPos() const { return m_pos; }
 
 private:
@@ -435,6 +437,8 @@ private:
     bool m_prevValid = false;
 
     RE::NiPoint3 m_camPos{}, m_camFwd{0, 1, 0};
+    RE::NiPoint3 m_freeCamOffset{};
+    bool m_freeCamAim = false;
     RE::NiPoint3 m_aimPoint{};
     RE::NiPoint3 m_downAimPoint{};
     bool m_aimValid = false;

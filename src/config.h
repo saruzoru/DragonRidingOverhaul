@@ -191,6 +191,9 @@ struct Config {
     bool breathNoGravity = true;
     float downBreathPitchDeg = 55.0f;
     float downBreathSpeed = 2400.0f;
+
+    float dragonDamagePercent = 100.0f;
+    bool dragonFullDamage = false;
     float breathDamageMult = 2.5f;
     float fireballDamageMult = 0.4f;
     float fireballScale = 0.6f;

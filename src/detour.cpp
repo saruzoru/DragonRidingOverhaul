@@ -139,13 +139,22 @@ bool CallTargetIfE8(std::uintptr_t a_site, std::uintptr_t& a_dest) noexcept {
     return true;
 }
 
+bool IsRetZero(std::uintptr_t a_dest) noexcept {
+    static const bool s_newer = REL::Module::get().version() >= REL::Version(1, 7, 99, 0);
+    std::uint8_t b[3]{};
+    if (!s_newer) return false;
+    for (int i = 0; i < 3; ++i)
+        if (!ReadByteSafe(a_dest + i, b[i])) return false;
+    return b[0] == 0xC2 && b[1] == 0 && b[2] == 0;
+}
+
 bool IsNullsubOrHooked(std::uintptr_t a_site, bool a_allowForeign = false) noexcept {
     std::uintptr_t dest = 0;
     std::uint8_t d0 = 0;
     std::uint8_t d1 = 0;
     if (!CallTargetIfE8(a_site, dest)) return false;
     if (!ReadByteSafe(dest, d0)) return false;
-    if (d0 == 0xC3 || d0 == 0xE9) return true;
+    if (d0 == 0xC3 || d0 == 0xE9 || IsRetZero(dest)) return true;
     if (d0 == 0xFF && ReadByteSafe(dest + 1, d1) && d1 == 0x25) return true;
 
     if (!a_allowForeign) return false;
@@ -249,7 +258,7 @@ std::uintptr_t FindNullsubCall(std::uintptr_t a_funcStart, std::size_t a_scanSta
         if (b0 == 0xE8) {
             std::uintptr_t dest = 0;
             std::uint8_t d0 = 0;
-            if (CallTargetIfE8(a_funcStart + i, dest) && ReadByteSafe(dest, d0) && d0 == 0xC3) {
+            if (CallTargetIfE8(a_funcStart + i, dest) && ReadByteSafe(dest, d0) && (d0 == 0xC3 || IsRetZero(dest))) {
                 last = a_funcStart + i;
             }
         }

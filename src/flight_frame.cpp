@@ -1032,7 +1032,7 @@ RE::NiAVObject* CameraNode() {
     return pc ? pc->cameraRoot.get() : nullptr;
 }
 
-std::array<RE::NiPointer<RE::NiNode>, 16> g_cryNodes;
+auto& g_cryNodes = *new std::array<RE::NiPointer<RE::NiNode>, 16>();
 int g_cryNext = 0;
 int TakeCryNode() {
     const int i = g_cryNext;
@@ -1433,6 +1433,10 @@ void Flight::NoteKill(RE::Actor* a_victim, bool a_byUs) {
 void Flight::ApplyCameraShake(const Config& c) {
     m_camShaken = false;
     m_fovKicked = false;
+    if (FreeCamera()) {
+        m_hoverCamValid = false;
+        return;
+    }
     float sy = 0.0f, sp = 0.0f;
     if (c.enableCameraShake && c.attackShake > 0.0f) ShakeAngles(sy, sp);
     float sr = (sy - sp) * 0.35f;

@@ -165,7 +165,7 @@ bool IsWingBone(std::string_view n) {
 }
 
 Procedural& Procedural::Get() {
-    static Procedural p;
+    static Procedural& p = *new Procedural();
     return p;
 }
 

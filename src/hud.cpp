@@ -339,6 +339,7 @@ void DrawHud() {
                           ::GetTickCount64() - last, pp.x, pp.y, pp.z, sp.x, sp.y, sp.z);
         }
     }
+    if (Flight::FreeCamera()) return;
     const Shared s = f.GetShared();
     auto* dl = g.fg();
     if (!dl) return;
@@ -641,388 +642,393 @@ void DrawTestTools() {
     if (const std::string s = testtools::Status(); !s.empty()) Text(s);
 }
 
+void Slide(const char* label, float& v, float lo, float hi, const char* fmt, const char* help = nullptr) {
+    g.slider(label, &v, lo, hi, fmt, 0);
+    HelpTooltip(help);
+}
+
+void SlideInt(const char* label, int& v, float lo, float hi, const char* help = nullptr) {
+    float tmp = static_cast<float>(v);
+    if (g.slider(label, &tmp, lo, hi, "%.0f", 0)) v = static_cast<int>(std::lround(tmp));
+    HelpTooltip(help);
+}
+
+void Check(const char* label, bool& v, const char* help = nullptr) {
+    g.checkbox(label, &v);
+    HelpTooltip(help);
+}
+
+template <std::size_t N>
+void Pick(const char* label, int& v, const BindingChoice (&choices)[N], const char* help = nullptr) {
+    DrawBindingCombo(label, v, choices, static_cast<int>(N), help);
+}
+
+void PageFlying(Config& c) {
+    g.sep("Speed");
+    Slide("Flying speed", c.cruiseSpeed, 300, 6000, "%.0f");
+    Slide("Boost speed", c.boostSpeed, 300, 9000, "%.0f", "With W or Sprint held");
+    Slide("Climb speed", c.climbSpeed, 0, 4000, "%.0f", "With Jump held");
+    Slide("Dive speed", c.diveSpeed, 0, 5000, "%.0f", "With Sneak held");
+    Slide("Walking speed on the ground", c.groundWalkSpeed, 50, 1500, "%.0f");
+    Slide("Running speed on the ground", c.groundRunSpeed, 50, 3000, "%.0f");
+
+    g.sep("Steering");
+    Check("Always fly forward", c.autoForward, "On: the dragon keeps flying toward the crosshair, W boosts and S brakes.\nOff: it only moves while you hold a key.");
+    Slide("Turning speed", c.turnRateFast, 0.2f, 6, "%.2f", "At flying speed");
+    Slide("Turning speed when slow", c.turnRateSlow, 0.2f, 6, "%.2f");
+    if (g.collapsing("More steering options", 0)) {
+        Slide("Time to speed up (seconds)", c.accelTime, 0.05f, 3, "%.2f");
+        Slide("Time to brake (seconds)", c.brakeTime, 0.05f, 4, "%.2f");
+        Slide("Strafe and backward speed", c.hoverMoveSpeed, 0, 2000, "%.0f");
+        Slide("Steepest climb or dive (degrees)", c.maxFlightPitchDeg, 0, 85, "%.0f");
+        Slide("Most tilt in a turn (degrees)", c.maxBankDeg, 0, 85, "%.0f");
+        Slide("Lowest height above the ground", c.minClearance, 50, 3000, "%.0f");
+        Check("Climb over rocks and buildings ahead", c.avoidObstacles);
+        Check("Rocks and buildings stop the dragon", c.solidWorld, "Off: it flies through them");
+    }
+
+    g.sep("Landing");
+    Check("Land where you are", c.manualLanding, "Off: the dragon picks its own landing spot, as in the base game");
+    Check("Brake and dive near the ground to land", c.landByDive);
+    Check("No landing inside walled cities", c.noCityLanding);
+    Slide("No fall damage after getting off (seconds)", c.fallProtectSeconds, 0, 30, "%.0f");
+
+    g.sep("People in the way");
+    Check("Knock people down when flying low over them", c.knockDown);
+    if (c.knockDown) {
+        Check("Followers too", c.knockAllies);
+        Slide("Knock-down force", c.knockForce, 1, 40, "%.0f");
+    }
+
+    g.sep("Map");
+    Check("Turn back at the border of Skyrim", c.worldBorderTurn, "Off: you can fly past the border until the land ends");
+    if (c.worldBorderTurn) Slide("How far past the border", c.worldBorderBeyond, 0, 40000, "%.0f", "4096 is one map cell");
+    Check("No fast travel while riding", c.noFastTravelRiding, "Fast travel on a dragon can break the game");
+    Check("Base game controls in Apocrypha", c.vanillaInApocrypha, "For the Miraak fight. You can still switch with the toggle key.");
+
+    g.sep("Thin air");
+    Slide("Air gets thin above this height (0 = off)", c.airCeiling, 0, 100000, "%.0f");
+    if (c.airCeiling > 0.0f) {
+        Slide("Seconds of air", c.airSeconds, 1, 120, "%.0f");
+        Slide("Health lost per second without air (%)", c.airDamagePerSec, 0, 100, "%.0f");
+        Check("No thin air in Apocrypha", c.airDisableInApocrypha);
+    }
+}
+
+void PageCombat(Config& c) {
+    g.sep("Dragon damage");
+    Slide("Dragon damage", c.dragonDamagePercent, 10, 500, "%.0f%%", "All damage your dragon does while you ride it. 100% is normal.");
+    Check("Ignore difficulty", c.dragonFullDamage,
+          "Expert, Master and Legendary cut the damage you and your dragon do.\nOn: your dragon does its full damage on those too. Your own damage stays the same.");
+    if (g.collapsing("Damage per attack", 0)) {
+        Text("These multiply with the dragon damage above.");
+        Slide("Breath damage", c.breathDamageMult, 0.5f, 5, "x %.2f");
+        Slide("Fireball damage", c.fireballDamageMult, 0.1f, 5, "x %.2f");
+        Slide("Bite, claw, wing and tail damage", c.meleeDamageMult, 0.5f, 5, "x %.2f");
+    }
+
+    g.sep("Attacks");
+    Slide("Time between fireballs (seconds)", c.fireballCooldown, 0, 10, "%.1f");
+    Slide("Time between breaths (seconds)", c.breathCooldown, 0, 10, "%.1f");
+    Slide("Time between ground attacks (seconds)", c.meleeCooldown, 0.15f, 4, "%.2f");
+    Check("Grab people on the ground", c.grabEnable, "Both attack buttons together: the dragon grabs who is in front of its mouth");
+    if (c.grabEnable) {
+        Check("Grab anyone, not only enemies", c.grabAnyNpc, "Followers, children and essential people are never grabbed");
+        Slide("Time between grabs (seconds)", c.grabCooldown, 1, 30, "%.0f");
+    }
+    Check("Your dragon's attacks count as your crimes", c.crimesAsRider);
+    if (g.collapsing("More attack options", 0)) {
+        Slide("Hold this long for breath instead of fireball (seconds)", c.primaryBreathHoldSec, 0.08f, 0.8f, "%.2f");
+        Slide("Breath angle in the air (degrees)", c.flightBreathConeDeg, 10, 180, "%.0f", "How far to the side the dragon can breathe. 180 is anywhere.");
+        Slide("Breath angle on the ground (degrees)", c.landedBreathConeDeg, 5, 180, "%.0f");
+        Slide("Aim help (degrees)", c.aimAssistDeg, 0, 20, "%.0f", "Shots go for a target this close to the crosshair. 0 is off.");
+        Slide("Ground attack reach", c.meleeReachMult, 0.5f, 3, "x %.2f");
+        Slide("Bite reach", c.biteReachMult, 0.5f, 3, "x %.2f");
+        Slide("Wing reach", c.wingReachMult, 0.5f, 3, "x %.2f");
+        Slide("Fireball size", c.fireballScale, 0.2f, 2, "x %.2f");
+        Slide("Fireball explosion size", c.fireballImpactScale, 0.2f, 2, "x %.2f");
+    }
+
+    g.sep("Target lock");
+    Slide("Longest lock distance", c.targetLockMaxDist, 2000, 40000, "%.0f");
+    Slide("How close to the crosshair (degrees)", c.targetLockConeDeg, 5, 60, "%.0f");
+
+    g.sep("Dragon mana");
+    Check("Breath and fireballs use dragon mana", c.useDragonMana, "Shown as a bar on the right side");
+    if (c.useDragonMana) {
+        Slide("Most mana", c.dragonManaMax, 20, 500, "%.0f");
+        Slide("Fireball cost", c.fireballManaCost, 0, 60, "%.0f");
+        Slide("Breath cost per second", c.breathManaPerSec, 0, 60, "%.0f");
+        Slide("Sonar cost", c.radarManaCost, 0, 60, "%.0f");
+        Slide("Mana back per second", c.dragonManaRegenPerSec, 1, 100, "%.0f");
+    }
+}
+
+void PageControls(Config& c) {
+    g.sep("Mouse and keyboard");
+    Pick("Fireball / breath", c.fireballButton, kMouseChoices, "Tap: fireball. Hold: breath.");
+    Pick("Breath below / ground attacks", c.breathButton, kMouseChoices,
+         "In the air, hold: breath forward and down.\nOn the ground, click: bite. Hold: claws, with A or D: wing, with S: tail.");
+    Pick("Target lock", c.targetLockMouse, kMouseChoices);
+    Pick("Target lock (second key)", c.targetLockKey, kKeyChoices);
+    Pick("Look around (hold)", c.freeLookMouse, kMouseChoices, "Look around without steering. A short click is still target lock.");
+    Pick("Look around (second key)", c.freeLookKey, kKeyChoices);
+    Pick("Find enemies", c.enemyMarkerKey, kKeyChoices);
+    Pick("Switch to the base game's dragon controls", c.toggleKey, kKeyChoices);
+
+    g.sep("Controller");
+    Pick("Fireball / breath##gp", c.gpPrimaryButton, kGamepadChoices, "Tap: fireball. Hold: breath.");
+    Pick("Breath below / ground attacks##gp", c.gpSecondaryButton, kGamepadChoices,
+         "In the air, hold: breath forward and down.\nOn the ground, tap: bite. Hold: claws, stick to a side: wing, stick down: tail.");
+    Pick("Target lock##gp", c.gpTargetLockButton, kGamepadChoices);
+    Pick("Look around (hold)##gp", c.gpFreeLookButton, kGamepadChoices);
+    Pick("Find enemies##gp", c.gpEnemyMarkerButton, kEnemyGamepadChoices);
+    Pick("Land##gp", c.gpLandButton, kGamepadChoices, "None uses your Activate button");
+    Pick("Switch to the base game's dragon controls##gp", c.gpToggleButton, kGamepadChoices);
+    Check("Rumble", c.enableRumble);
+    if (c.enableRumble) Slide("Rumble strength", c.attackRumble, 0, 1, "%.2f");
+
+    g.sep("Finding enemies");
+    Pick("What the button does", c.enemyMarkerMode, kEnemyModeChoices, "Dragon Radar: the dragon roars and nearby enemies are marked for a few seconds");
+    Slide("Range", c.enemyMarkerRange, 1000, 25000, "%.0f");
+}
+
+void PageCamera(Config& c) {
+    g.sep("First person");
+    Check("First person on the dragon", c.firstPerson, "Your Toggle POV key, or zoom all the way in");
+    if (c.firstPerson) {
+        Slide("Forward / back", c.fpEyeForward, -80, 100, "%.1f");
+        Slide("Up / down", c.fpEyeUp, -80, 100, "%.1f");
+        Slide("Right / left", c.fpEyeRight, -80, 80, "%.1f");
+        if (g.button("Reset position##fp_off", {0, 0})) {
+            c.fpEyeForward = 6.0f;
+            c.fpEyeUp = 0.0f;
+            c.fpEyeRight = 0.0f;
+        }
+        Check("Limit how far you can look to the side", c.fpLimitLook);
+        if (c.fpLimitLook) {
+            Slide("Farthest to each side (degrees)", c.fpLookMaxDeg, 30, 180, "%.0f");
+            Check("Dragon stops turning at the limit", c.fpLookStopsTurn, "Off: it keeps turning toward where you look");
+        }
+    }
+
+    g.sep("Camera shake");
+    Check("Shake when attacking", c.enableCameraShake);
+    if (c.enableCameraShake) Slide("Attack shake strength", c.attackShake, 0, 2, "%.2f");
+    Check("Shake when you hit something", c.hitCamShake);
+    if (c.hitCamShake) Slide("Hit shake strength", c.hitShakeDeg, 0, 3, "%.2f");
+    Check("Camera jumps back on a kill", c.killCamPunch);
+    if (c.killCamPunch) Slide("How far back", c.killPunchDist, 0, 80, "%.0f");
+    Check("Short zoom out on a kill", c.killFovKick);
+    if (c.killFovKick) Slide("Zoom strength (%)", c.killFovKickPct, 0, 8, "%.1f");
+
+    g.sep("Rider");
+    Slide("Seat up / down", c.seatUp, -150, 150, "%.0f");
+    Slide("Seat forward / back", c.seatForward, -300, 300, "%.0f");
+    Check("Hold armor and clothes physics still", c.freezePlayerSMP, "SMP armor and capes flap wildly at dragon speed");
+    if (c.freezePlayerSMP) Check("Hold hair physics still too", c.freezeRiderHair);
+    Check("Hold GPU SMP armor and hair still", c.gpuSmpHandOff, "Only with GPU SMP Physics NG");
+    Check("Hold sheathed weapons still", c.gearCalm);
+}
+
+void PageScreen(Config& c) {
+    g.sep("Crosshair");
+    Check("Show the crosshair", c.showReticle);
+    if (c.showReticle) {
+        Slide("Crosshair size", c.reticleSize, 4, 60, "%.0f");
+        Check("Flash on a hit", c.hitReticle);
+        Check("Red claw mark on a kill", c.killReticle);
+    }
+    Check("Show the controls when taking off and landing", c.showHints);
+
+    g.sep("Bars");
+    Check("Dragon health bar", c.showDragonHealth);
+    if (c.showDragonHealth) Check("Always show the health bar", c.healthBarAlwaysShow, "Off: only when the dragon's health changes");
+    if (c.useDragonMana) Check("Always show the mana bar", c.manaBarAlwaysShow, "Off: only when it is not full");
+    if (g.collapsing("Bar positions", 0)) {
+        Slide("Health bar left / right (%)", c.healthBarX, 1, 95, "%.0f");
+        Slide("Health bar up / down (%)", c.healthBarY, 10, 90, "%.0f");
+        Slide("Mana bar left / right (%)", c.manaBarX, 5, 99, "%.0f");
+        Slide("Mana bar up / down (%)", c.manaBarY, 10, 90, "%.0f");
+        Slide("Bar size (%)", c.manaBarScale, 30, 200, "%.0f");
+    }
+
+    g.sep("Enemy markers");
+    Check("Show enemy names", c.enemyMarkerShowNames);
+    Slide("Marker visibility", c.enemyMarkerOpacity, 0.05f, 1, "%.2f");
+    if (c.enemyMarkerMode == 2) {
+        if (g.slider("Markers start to fade after (seconds)", &c.enemyRadarFadeStart, 0.5f, 30.0f, "%.1f", 0)) {
+            if (c.enemyRadarFadeEnd < c.enemyRadarFadeStart + 0.2f) c.enemyRadarFadeEnd = c.enemyRadarFadeStart + 0.2f;
+        }
+        if (g.slider("Markers are gone after (seconds)", &c.enemyRadarFadeEnd, 1.0f, 60.0f, "%.1f", 0)) {
+            if (c.enemyRadarFadeEnd < c.enemyRadarFadeStart + 0.2f) c.enemyRadarFadeStart = std::max(0.5f, c.enemyRadarFadeEnd - 0.2f);
+        }
+        Slide("Shockwave size (0 = off)", c.radarFxScale, 0, 10, "%.2f");
+        Slide("Red screen strength (0 = off)", c.radarOverlayOpacity, 0, 1, "%.2f");
+        if (g.slider("Red screen fade in (seconds)", &c.radarOverlayRiseSec, 0.02f, 2.0f, "%.2f", 0)) {
+            if (c.radarOverlayDurationSec < c.radarOverlayRiseSec + 0.05f) c.radarOverlayDurationSec = c.radarOverlayRiseSec + 0.05f;
+        }
+        if (g.slider("Red screen length (seconds)", &c.radarOverlayDurationSec, 0.2f, 5.0f, "%.2f", 0)) {
+            if (c.radarOverlayDurationSec < c.radarOverlayRiseSec + 0.05f) c.radarOverlayRiseSec = std::max(0.02f, c.radarOverlayDurationSec - 0.05f);
+        }
+    }
+}
+
+void PageEffects(Config& c) {
+    g.sep("Trees");
+    Check("Trees bend when you fly over them", c.treeShake, "Only trees close to you, not the distant ones");
+    if (c.treeShake) {
+        Slide("Wind strength", c.treeShakeStrength, 0, 5, "%.2f");
+        Slide("Farthest a tree bends (degrees)", c.treeShakeMaxDeg, 0.5f, 20, "%.1f");
+        Slide("Shaking", c.treeShakeGust, 0, 2, "%.2f", "0 is a smooth bend");
+        Check("Trees bend when the dragon hits them", c.treeShakeBody);
+        if (c.treeShakeBody) {
+            Slide("Hit strength", c.treeShakeBodyStrength, 0, 3, "%.2f");
+            Slide("Farthest a tree bends when hit (degrees)", c.treeShakeBodyMaxDeg, 0.5f, 30, "%.1f");
+        }
+        Slide("Reach to the sides", c.treeShakeRadius, 100, 4000, "%.0f");
+        Slide("Reach below the dragon", c.treeShakeMaxHeight, 300, 6000, "%.0f");
+    }
+
+    g.sep("Water");
+    Slide("Wake size", c.wakeDecalScale, 0.3f, 10, "%.1f");
+    Slide("Wake stays for (seconds)", c.wakeLife, 0.5f, 8, "%.1f");
+    Slide("Inner lines", c.wakeRingAlpha, 0, 1, "%.2f");
+    Slide("Outer lines", c.wakeOuterAlpha, 0, 1, "%.2f");
+    Slide("Foam", c.wakeFoamAlpha, 0, 1, "%.2f");
+    Check("Hide the base game's bright water lines", c.noDragonWading);
+
+    g.sep("Breath and fireballs");
+    Slide("Fireball trail length", c.fireballTrailLife, 0.05f, 1, "%.2f", "1 is the base game's");
+    Slide("Breath fades out over (seconds)", c.breathFadeTime, 0, 1, "%.2f");
+    Check("Open mouth for breath", c.breathOpenJaw);
+    if (c.breathOpenJaw) Slide("How wide (degrees)", c.breathJawDeg, 0, 45, "%.0f");
+    Check("Open mouth for fireballs", c.fireballOpenJaw);
+    if (g.collapsing("Breath fixes", 0)) {
+        Text("Leave these on unless the breath looks wrong.");
+        Check("Breath starts at the mouth in the air", c.breathFollowMouth);
+        Check("No flames out of the back of the head", c.breathFixStray);
+        Check("Hide flames the dragon flies into", c.breathHideBehindMouth);
+        Check("No smoke around the head", c.breathNoHeadSmoke, "The big bright cloud from Embers XD");
+        Slide("Where in the mouth it starts", c.breathMouthDrop, 0, 1, "%.2f", "0 is the upper lip, 1 the lower jaw");
+    }
+
+    g.sep("Effects from other mods");
+    Check("Hide cold breath on your dragon", c.hideColdBreath, "Wet and Cold");
+    Check("No dust when taking off and landing", c.hideDragonPuffs, "Better and Realistic Dragon Melee and others");
+    Check("No explosions on wing and tail attacks", c.noMeleeExplosions, "Better and Realistic Dragon Melee and others");
+}
+
+void PageSounds(Config& c) {
+    const auto vol = [](const char* label, float& v, const char* id, Flight::TestSound which, const char* help = nullptr) {
+        g.slider(label, &v, 0.0f, 4.0f, "%.2f", 0);
+        HelpTooltip(help);
+        g.sameLine(0, -1);
+        if (g.button(id, {0, 0})) Flight::Get().RequestTestSound(which);
+    };
+    g.sep("Attacks");
+    vol("Breath", c.breathSoundVolume, "Test##breath", Flight::TestSound::kBreath);
+    vol("Fireball", c.fireballSoundVolume, "Test##fireball", Flight::TestSound::kFireball);
+    vol("Out of mana", c.outOfManaVolume, "Test##outofmana", Flight::TestSound::kOutOfMana);
+    Check("Breath sound lasts the whole breath", c.breathSoundLoop);
+
+    g.sep("Your dragon");
+    vol("Wings and steps", c.dragonMoveVolume, "Test##dragonmove", Flight::TestSound::kDragonMove);
+    vol("Dragon is hurt", c.dragonHurtVolume, "Test##dragonhurt", Flight::TestSound::kDragonHurt);
+    g.slider("Dragon breathing", &c.dragonBreatheVolume, 0.0f, 1.0f, "%.2f", 0);
+    g.sameLine(0, -1);
+    if (g.button("Test##dragonbreathe", {0, 0})) Flight::Get().RequestTestSound(Flight::TestSound::kDragonBreathe);
+    Slide("Least time between roars (seconds, 0 = no limit)", c.roarMinSeconds, 0, 120, "%.0f");
+
+    g.sep("Finding enemies");
+    vol("Roar", c.radarRoarVolume, "Test##radarroar", Flight::TestSound::kRadarRoar);
+    g.slider("Pulse", &c.radarPulseVolume, 0.0f, 4.0f, "%.2f", 0);
+    g.sameLine(0, -1);
+    if (g.button("Test##radarpulse", {0, 0})) sound::PlayRadarPulse(c.radarPulseVolume);
+
+    g.sep("Hits and kills");
+    Check("Hear the cries of what you hit from the air", c.deathVoiceNear);
+    vol("Hurt cries", c.hurtVoiceVolume, "Test##hurt", Flight::TestSound::kHurtCry);
+    vol("Death cries", c.deathVoiceVolume, "Test##death", Flight::TestSound::kDeathCry);
+    Slide("How far away the cries sound", c.victimSoundDistance, 0, 2000, "%.0f");
+    Check("Kill sound", c.killSound);
+    if (c.killSound) {
+        static constexpr BindingChoice kSoundChoices[] = {{0, "Punch"}, {1, "Axe"}, {2, "Both"}};
+        if (DrawBindingCombo("Which kill sound", c.killSoundChoice, kSoundChoices, static_cast<int>(std::size(kSoundChoices)), nullptr)) sound::Preload(c.killSoundChoice);
+        g.slider("Kill sound volume", &c.killSoundVolume, 0.0f, 1.0f, "%.3f", 0);
+        g.sameLine(0, -1);
+        if (g.button("Test##killvol", {0, 0})) sound::PlayKill(c.killSoundChoice, c.killSoundVolume);
+    }
+
+    g.sep("Knocking people down");
+    vol("Impact", c.knockImpactVolume, "Test##knockimpact", Flight::TestSound::kKnockImpact);
+    vol("Their cry", c.knockHurtVolume, "Test##knockhurt", Flight::TestSound::kKnockHurt);
+
+    g.sep("Rider in thin air");
+    vol("Out of breath", c.playerVoiceVolume, "Test##riderbreath", Flight::TestSound::kRiderBreath);
+    vol("Hurt", c.playerHurtVolume, "Test##riderhurt", Flight::TestSound::kRiderHurt);
+}
+
+void PageAll(Config& c) {
+    Text("Every setting, named as in DragonFlight.ini. Hover over one to see what it does.");
+    SlideInt("Loading time per frame while flying (ms, 0 = base game)", c.loaderBudgetMs, 0, 30,
+             "Higher: the land ahead loads sooner, but frames that load get heavier");
+    auto* base = reinterpret_cast<std::byte*>(&c);
+    std::vector<std::string_view> done;
+    for (const auto& p : Params()) {
+        const std::string_view section(p.section);
+        if (std::find(done.begin(), done.end(), section) != done.end()) continue;
+        done.push_back(section);
+        if (g.collapsing(p.section, 0)) DrawSectionParams(p.section, base);
+    }
+}
+
 void DrawPanel() {
     auto& f = Flight::Get();
     Text(f.StatusText());
 
-    const bool enabled = f.ControlEnabled();
-    if (g.button(enabled ? "Control Mode: Responsive (Click for Vanilla Auto)" : "Control Mode: Vanilla Automated (Click for Responsive)", {0, 0})) {
-        f.ToggleControl();
-    }
+    if (g.button("Save", {0, 0})) g_panelStatus = SaveConfig() ? "Saved." : "Could not write DragonFlight.ini.";
+    HelpTooltip("Keeps your changes for the next time you play");
     g.sameLine(0, -1);
-    if (g.button("Save to INI", {0, 0})) g_panelStatus = SaveConfig() ? "Saved to DragonFlight.ini." : "Save failed.";
-    g.sameLine(0, -1);
-    if (g.button("Reload INI", {0, 0})) {
+    if (g.button("Undo changes", {0, 0})) {
         LoadConfig();
-        g_panelStatus = "Reloaded from INI.";
+        g_panelStatus = "Back to the last saved settings.";
     }
     g.sameLine(0, -1);
-    if (g.button("Defaults", {0, 0})) {
+    if (g.button("Reset everything", {0, 0})) {
         std::lock_guard l(CfgMutex());
         Cfg() = Config{};
-        g_panelStatus = "Defaults restored (click Save to INI to keep).";
+        g_panelStatus = "Everything is back to default. Click Save to keep it, Undo changes to go back.";
     }
+    g.sameLine(0, -1);
+    const bool enabled = f.ControlEnabled();
+    if (g.button(enabled ? "Use the base game's dragon controls" : "Use this mod's dragon controls", {0, 0})) f.ToggleControl();
     if (!g_panelStatus.empty()) Text(g_panelStatus);
 
     std::lock_guard l(CfgMutex());
     Config& c = Cfg();
-    auto* base = reinterpret_cast<std::byte*>(&c);
 
-    const bool hasTabs = g.beginTabBar && g.endTabBar && g.beginTabItem && g.endTabItem;
-    if (hasTabs && g.beginTabBar("DFSettingsTabs", 0)) {
-        if (g.beginTabItem("Settings", nullptr, 0)) {
-            g.sep("Controls & Target Lock");
-            DrawBindingCombo("Target Lock (Mouse)", c.targetLockMouse, kMouseChoices, static_cast<int>(std::size(kMouseChoices)),
-                             "Mouse button to toggle Target Lock (default Middle Click)");
-            DrawBindingCombo("Target Lock (Controller)", c.gpTargetLockButton, kGamepadChoices, static_cast<int>(std::size(kGamepadChoices)),
-                             "Gamepad button to toggle Target Lock (default R3)");
-            DrawBindingCombo("Nearby Enemy Marker Mode", c.enemyMarkerMode, kEnemyModeChoices, static_cast<int>(std::size(kEnemyModeChoices)),
-                             "Dragon Radar: click Alt / Sprint button to perform a dragon roar (unable to attack during the roar) that reveals nearby enemies, fading out afterwards. Or choose Toggle on Click or Hold");
-            g.slider("Nearby Enemy Marker Range (units)", &c.enemyMarkerRange, 1000.0f, 25000.0f, "%.0f", 0);
-            HelpTooltip("Maximum distance within which nearby hostile targets are highlighted with a small mustard triangle");
-            DrawBindingCombo("Nearby Enemies / Radar Key (Keyboard)", c.enemyMarkerKey, kKeyChoices, static_cast<int>(std::size(kKeyChoices)),
-                             "Key for Dragon Radar / Toggle (click) or Hold (default Alt; holding Alt still boosts/sprints normally)");
-            DrawBindingCombo("Nearby Enemies / Radar Button (Controller)", c.gpEnemyMarkerButton, kEnemyGamepadChoices, static_cast<int>(std::size(kEnemyGamepadChoices)),
-                             "Controller button for Dragon Radar / Toggle (click) or Hold (default: your Sprint button, equivalent to Alt)");
-            DrawBindingCombo("Vanilla Auto-Flight Toggle (Keyboard)", c.toggleKey, kKeyChoices, static_cast<int>(std::size(kKeyChoices)),
-                             "Keyboard key to switch between Responsive Flight and Vanilla Automated dragon riding");
-            DrawBindingCombo("Vanilla Auto-Flight Toggle (Controller)", c.gpToggleButton, kGamepadChoices, static_cast<int>(std::size(kGamepadChoices)),
-                             "Gamepad button to switch between Responsive Flight and Vanilla Automated dragon riding");
-
-            g.sep("Controller Rumble");
-            g.checkbox("Enable Controller Rumble", &c.enableRumble);
-            HelpTooltip("Toggle gamepad rumble on dragon attacks");
-            if (c.enableRumble) {
-                g.slider("Controller Rumble Strength", &c.attackRumble, 0.0f, 1.0f, "%.2f", 0);
+    const bool tabs = g.beginTabBar && g.endTabBar && g.beginTabItem && g.endTabItem && g.beginTabBar("DFSettingsTabs", 0);
+    const auto page = [&](const char* name, auto&& draw) {
+        if (tabs) {
+            if (g.beginTabItem(name, nullptr, 0)) {
+                draw();
+                g.endTabItem();
             }
-
-            g.sep("Dragon");
-            g.slider("Seconds Between Roars (0 = no limit)", &c.roarMinSeconds, 0.0f, 120.0f, "%.0f", 0);
-            HelpTooltip("The dragon's own AI roars while flying; at most one roar every this many seconds");
-            g.slider("Breath Cone in the Air (deg, 180 = off)", &c.flightBreathConeDeg, 10.0f, 180.0f, "%.0f", 0);
-            HelpTooltip("In the air the breath leaves within this angle of where the dragon's snout points");
-            g.slider("Breath Cone on the Ground (deg)", &c.landedBreathConeDeg, 5.0f, 180.0f, "%.0f", 0);
-            HelpTooltip("On the ground the breath leaves within this angle of where the head points; the dragon turns toward your aim");
-            {
-                float ms = static_cast<float>(c.loaderBudgetMs);
-                if (g.slider("Loading Time per Frame While Flying (ms, 0 = game default)", &ms, 0.0f, 30.0f, "%.0f", 0)) c.loaderBudgetMs = static_cast<int>(std::lround(ms));
-                HelpTooltip("More time per frame for the game to finish loading the area ahead: less pops in close by, but frames that load get heavier. The log's Perf line shows how late new areas arrive");
-            }
-            g.checkbox("Turn Back at the Border of Skyrim", &c.worldBorderTurn);
-            HelpTooltip("At the game's own border (where you cannot walk on) the dragon turns back by itself. Off: you can fly on past it into the scenery, until the far edge of the map's terrain");
-            if (c.worldBorderTurn) {
-                g.slider("How Far Past the Border Before Turning", &c.worldBorderBeyond, 0.0f, 40000.0f, "%.0f", 0);
-                HelpTooltip("Units past the border line before the dragon turns back (4096 = one cell). The turn itself carries it a little further");
-            }
-            g.checkbox("No Fast Travel While Riding", &c.noFastTravelRiding);
-            HelpTooltip("Fast travel from the map is refused while you ride a dragon (it can break the game)");
-            g.checkbox("Game's Own Dragon Controls in Apocrypha", &c.vanillaInApocrypha);
-            HelpTooltip("In Apocrypha the plugin steps back and the dragon is ridden the game's way, so the fight against Miraak works as designed. Only in Apocrypha; the toggle key still switches");
-
-            g.sep("First Person");
-            g.slider("Camera Offset Forward / Back", &c.fpEyeForward, -80.0f, 100.0f, "%.1f", 0);
-            HelpTooltip("Moves the first-person camera forward (+) or backward (-) relative to the rider's eyes (default 6.0)");
-            g.slider("Camera Offset Up / Down", &c.fpEyeUp, -80.0f, 100.0f, "%.1f", 0);
-            HelpTooltip("Moves the first-person camera up (+) or down (-) relative to the rider's eyes (default 0.0)");
-            g.slider("Camera Offset Right / Left", &c.fpEyeRight, -80.0f, 80.0f, "%.1f", 0);
-            g.sameLine(0, -1);
-            if (g.button("Reset Offsets##fp_off", {0, 0})) {
-                c.fpEyeForward = 6.0f;
-                c.fpEyeUp = 0.0f;
-                c.fpEyeRight = 0.0f;
-            }
-            HelpTooltip("Moves the first-person camera right (+) or left (-) relative to the rider's eyes (default 0.0)");
-            g.checkbox("Limit Head Turn in First Person", &c.fpLimitLook);
-            HelpTooltip("The view turns at most this far to either side of the dragon's heading (90 = a 180 degree field)");
-            if (c.fpLimitLook) g.slider("Max Head Turn (deg each side)", &c.fpLookMaxDeg, 30.0f, 180.0f, "%.0f", 0);
-            if (c.fpLimitLook) {
-                g.checkbox("Dragon Stops Turning at the Limit", &c.fpLookStopsTurn);
-                HelpTooltip("The mouse steers the dragon toward your view; on, it follows less past half the limit and not at all at the limit, so your view stays inside it. Off: it keeps turning toward your view (the world keeps turning)");
-            }
-
-            g.sep("Dragon Mana (Optional)");
-            g.checkbox("Use Dragon Mana for Breath & Fireball Attacks", &c.useDragonMana);
-            HelpTooltip("Optional: dragon breath and fireballs consume Dragon Mana shown as a vertical SkyUI Magicka bar on the right side");
-            if (c.useDragonMana) {
-                g.slider("Breath Mana Drain / sec", &c.breathManaPerSec, 0.0f, 60.0f, "%.1f", 0);
-                g.slider("Fireball Mana Cost", &c.fireballManaCost, 0.0f, 60.0f, "%.1f", 0);
-                g.slider("Dragon Sonar Mana Cost", &c.radarManaCost, 0.0f, 60.0f, "%.1f", 0);
-                HelpTooltip("Dragon Mana spent each time you trigger the Dragon Sonar move (default 10.0)");
-                g.slider("Mana Regen / sec", &c.dragonManaRegenPerSec, 1.0f, 100.0f, "%.1f", 0);
-                g.slider("Out of Mana Hurt Sound Volume", &c.outOfManaVolume, 0.0f, 4.0f, "%.2f", 0);
-                g.sameLine(0, -1);
-                if (g.button("Test##oom_main", {0, 0})) Flight::Get().RequestTestSound(Flight::TestSound::kOutOfMana);
-                HelpTooltip("Plays a dragon hurt sound when you run out of Dragon Mana (0 = off; anti-spam cooldown prevents rapid repeats)");
-            }
-            g.endTabItem();
+        } else if (g.collapsing(name, 0)) {
+            draw();
         }
-
-        if (g.beginTabItem("Visual", nullptr, 0)) {
-            g.sep("HUD & Bars");
-            g.checkbox("Show Aiming Reticle", &c.showReticle);
-            if (c.showReticle) {
-                g.slider("Reticle Size", &c.reticleSize, 4.0f, 60.0f, "%.0f", 0);
-            }
-            g.checkbox("Show Control Hints on Takeoff / Landing", &c.showHints);
-            g.checkbox("Show Dragon Health Bar (left side)", &c.showDragonHealth);
-            HelpTooltip("The ridden dragon's health as a vertical bar on the left side of the screen");
-            if (c.showDragonHealth) {
-                g.checkbox("Always Show Health Bar While Riding", &c.healthBarAlwaysShow);
-                HelpTooltip("Off: the bar shows when the dragon takes damage (or heals) and hides itself after a few seconds");
-            }
-            if (c.useDragonMana) {
-                g.checkbox("Always Show Mana Bar While Riding", &c.manaBarAlwaysShow);
-                HelpTooltip("Show the vertical Dragon Mana bar on the right side even when full (100%)");
-            }
-
-            g.sep("Enemy Markers & Dragon Sonar Visuals");
-            g.checkbox("Show Enemy Names on Markers", &c.enemyMarkerShowNames);
-            HelpTooltip("Show the name of each identified enemy under its mustard triangle in slightly smaller text than Target Lock");
-            g.slider("Enemy Marker Opacity", &c.enemyMarkerOpacity, 0.05f, 1.0f, "%.2f", 0);
-            HelpTooltip("Maximum opacity of the mustard enemy triangles and their name labels");
-            if (c.enemyMarkerMode == 2) {
-                if (g.slider("Radar Fade Starts After (s)", &c.enemyRadarFadeStart, 0.5f, 30.0f, "%.1f", 0)) {
-                    if (c.enemyRadarFadeEnd < c.enemyRadarFadeStart + 0.2f) c.enemyRadarFadeEnd = c.enemyRadarFadeStart + 0.2f;
-                }
-                HelpTooltip("Seconds after the Dragon Sonar wave reaches a target before its icon starts fading out (default 5.0 s)");
-                if (g.slider("Radar Gone After (s)", &c.enemyRadarFadeEnd, 1.0f, 60.0f, "%.1f", 0)) {
-                    if (c.enemyRadarFadeEnd < c.enemyRadarFadeStart + 0.2f) c.enemyRadarFadeStart = std::max(0.5f, c.enemyRadarFadeEnd - 0.2f);
-                }
-                HelpTooltip("Seconds after the Dragon Sonar wave reaches a target when its icon has completely disappeared (default 9.0 s)");
-                g.slider("Sonar Clear Skies FX Size (0 = off)", &c.radarFxScale, 0.0f, 10.0f, "%.2f", 0);
-                HelpTooltip("Size of the Clear Skies shout visual shockwave played on the dragon during Dragon Sonar (no weather change, no shout sound)");
-                g.slider("Sonar Red Overlay Peak Opacity", &c.radarOverlayOpacity, 0.0f, 1.0f, "%.2f", 0);
-                HelpTooltip("Peak opacity of the red screen pulse when Dragon Sonar triggers (0.50 = 50%, 0 = off)");
-                if (g.slider("Sonar Red Overlay Rise Time (s)", &c.radarOverlayRiseSec, 0.02f, 2.0f, "%.2f", 0)) {
-                    if (c.radarOverlayDurationSec < c.radarOverlayRiseSec + 0.05f) c.radarOverlayDurationSec = c.radarOverlayRiseSec + 0.05f;
-                }
-                HelpTooltip("Seconds for the red screen overlay to ramp from 0 to peak opacity (default 0.30 s)");
-                if (g.slider("Sonar Red Overlay Total Duration (s)", &c.radarOverlayDurationSec, 0.2f, 5.0f, "%.2f", 0)) {
-                    if (c.radarOverlayDurationSec < c.radarOverlayRiseSec + 0.05f) c.radarOverlayRiseSec = std::max(0.02f, c.radarOverlayDurationSec - 0.05f);
-                }
-                HelpTooltip("Total duration of the red screen overlay including its exponential decay back to 0 (default 1.50 s)");
-            }
-
-            g.sep("Camera & Hit / Kill Visual Feedback");
-            g.checkbox("Enable Camera Shake", &c.enableCameraShake);
-            HelpTooltip("Toggle attack camera shake on/off (compatible with SmoothCam and camera mods)");
-            if (c.enableCameraShake) {
-                g.slider("Camera Shake Strength (deg)", &c.attackShake, 0.0f, 2.0f, "%.2f", 0);
-            }
-            g.checkbox("Reticle Flash on Hit", &c.hitReticle);
-            HelpTooltip("Hit: the circle flashes muted orange, grows to 1.2x for 0.1 s and pops four small white diagonal ticks");
-            g.checkbox("Reticle Claw X on Kill", &c.killReticle);
-            HelpTooltip("Kill: the circle breaks into a crimson claw-slash X (1.5x down to 1.0x, tiny shake) and fades back into the circle over 0.3 s");
-            g.checkbox("Camera Kick on Hit", &c.hitCamShake);
-            HelpTooltip("Hit: a 0.08 s roll kick with a micro jitter - just enough to feel it, aim stays put");
-            if (c.hitCamShake) g.slider("Hit Kick Roll (deg)", &c.hitShakeDeg, 0.0f, 3.0f, "%.2f", 0);
-            g.checkbox("Camera Punch on Kill", &c.killCamPunch);
-            HelpTooltip("Kill: the camera is pushed back away from the target for 0.15 s and snaps back");
-            if (c.killCamPunch) g.slider("Kill Punch Distance", &c.killPunchDist, 0.0f, 80.0f, "%.0f", 0);
-            g.checkbox("FOV Kick on Kill", &c.killFovKick);
-            HelpTooltip("Kill: the view zooms out slightly, then eases back in");
-            if (c.killFovKick) g.slider("Kill FOV Kick (%)", &c.killFovKickPct, 0.0f, 8.0f, "%.1f", 0);
-
-            g.sep("Breath, Fireball & Dragon VFX");
-            g.checkbox("Jaw Opens While Breathing", &c.breathOpenJaw);
-            if (c.breathOpenJaw) g.slider("Jaw Opening (deg)", &c.breathJawDeg, 0.0f, 45.0f, "%.0f", 0);
-            g.checkbox("Dragon Opens Its Jaw for Fireballs", &c.fireballOpenJaw);
-            HelpTooltip("The dragon opens its mouth for a moment when it shoots a fireball");
-            g.slider("Fireball Trail Length (1 = the game's)", &c.fireballTrailLife, 0.05f, 1.0f, "%.2f", 0);
-            HelpTooltip("How long the trail behind your dragon's fireballs lasts; lower values make it fade sooner");
-            g.checkbox("Breath Starts at the Mouth in Flight", &c.breathFollowMouth);
-            HelpTooltip("Every frame the plugin measures where the dragon's mouth is drawn and starts the breath there, so at high speed it does not come out behind the head");
-            g.checkbox("No Breath Bursting Out of the Back of the Head", &c.breathFixStray);
-            HelpTooltip("Some frames the game launches part of the breath its own way, backward and down from under the head; those flames are turned onto the stream before they are drawn");
-            g.slider("Breath Start in the Mouth (0 = upper lip, 1 = lower jaw)", &c.breathMouthDrop, 0.0f, 1.0f, "%.2f", 0);
-            HelpTooltip("Where in the open mouth the breath and the fireballs leave from: 0 = the upper lip, 0.5 = the middle of the opening, 1 = the lower jaw");
-            g.checkbox("No Breath Smoke Around the Head", &c.breathNoHeadSmoke);
-            HelpTooltip("The fire breath's own smoke (a big bright cloud from Embers XD) starts round the dragon's head and rises above it; this hides it on your dragon's breath");
-            g.checkbox("Hide Breath the Dragon Flies Into", &c.breathHideBehindMouth);
-            HelpTooltip("The breath's flames slow down while the dragon keeps flying: it overtakes them and they showed round and behind its head. Those are not drawn, so the stream always starts at the mouth");
-            g.slider("Breath Fade-Out When Released (s)", &c.breathFadeTime, 0.0f, 1.0f, "%.2f", 0);
-            HelpTooltip("The stream thins out over this long when you let go, and its last flames fly on (0 = it stops at once)");
-            g.checkbox("Hide Cold-Breath Puffs on Your Dragon", &c.hideColdBreath);
-            g.checkbox("No Take-off / Landing Puffs From Other Mods", &c.hideDragonPuffs);
-            HelpTooltip("e.g. Better and Realistic Dragon Melee places a dust explosion when the dragon takes off, lands or passes by. Off for your dragon only");
-            g.checkbox("No Wing / Tail Explosions From Other Mods", &c.noMeleeExplosions);
-            HelpTooltip("e.g. Better and Realistic Dragon Melee places knock-down explosions on the dragon's wing and tail attacks. Off for your dragon only");
-
-            g.sep("Water Wake");
-            g.checkbox("No Wading Wave Behind Your Dragon", &c.noDragonWading);
-            HelpTooltip("The game draws a wading wave (two very bright lines) behind a dragon low over water; off for your dragon");
-            g.slider("Water Wake Size", &c.wakeDecalScale, 0.3f, 10.0f, "%.2f", 0);
-            g.slider("Water Wake Duration (s)", &c.wakeLife, 0.5f, 8.0f, "%.1f", 0);
-            g.slider("Water Wake Strength (inner lines)", &c.wakeRingAlpha, 0.0f, 1.0f, "%.2f", 0);
-            g.slider("Water Wake Strength (outer lines)", &c.wakeOuterAlpha, 0.0f, 1.0f, "%.2f", 0);
-            g.slider("Water Wake Strength (centre foam)", &c.wakeFoamAlpha, 0.0f, 1.0f, "%.2f", 0);
-
-            g.sep("Trees in the Downwash");
-            g.checkbox("Trees Bend When You Fly Over Them", &c.treeShake);
-            HelpTooltip("Trees close under the dragon lean away from it and sway back (nearby trees only; distant LOD trees cannot move)");
-            if (c.treeShake) {
-                g.slider("Tree Push Strength", &c.treeShakeStrength, 0.0f, 5.0f, "%.2f", 0);
-                g.slider("Tree Max Lean (deg)", &c.treeShakeMaxDeg, 0.5f, 20.0f, "%.1f", 0);
-                g.slider("Tree Buffeting (fast shaking)", &c.treeShakeGust, 0.0f, 2.0f, "%.2f", 0);
-                g.checkbox("Trees Bend When the Body Hits Them", &c.treeShakeBody);
-                if (c.treeShakeBody) {
-                    g.slider("Body Hit Strength", &c.treeShakeBodyStrength, 0.0f, 3.0f, "%.2f", 0);
-                    g.slider("Body Hit Max Lean (deg)", &c.treeShakeBodyMaxDeg, 0.5f, 30.0f, "%.1f", 0);
-                }
-                HelpTooltip("The downwash pulses: trees are shoved and shake rather than lean smoothly (0 = a smooth lean)");
-                g.slider("Tree Reach (units, sideways)", &c.treeShakeRadius, 100.0f, 4000.0f, "%.0f", 0);
-                g.slider("Tree Reach (units, height)", &c.treeShakeMaxHeight, 300.0f, 6000.0f, "%.0f", 0);
-            }
-
-            g.endTabItem();
-        }
-
-        if (g.beginTabItem("Sounds", nullptr, 0)) {
-            g.sep("Sound Volumes");
-            {
-                const auto test = [&](const char* id, Flight::TestSound which) {
-                    g.sameLine(0, -1);
-                    if (g.button(id, {0, 0})) Flight::Get().RequestTestSound(which);
-                };
-                g.slider("Breath Attack Sound", &c.breathSoundVolume, 0.0f, 4.0f, "%.2f", 0);
-                test("Test##breath", Flight::TestSound::kBreath);
-                HelpTooltip("Above 1.00 the sound is played as several copies at once (up to four)");
-                g.slider("Fireball Launch Sound", &c.fireballSoundVolume, 0.0f, 4.0f, "%.2f", 0);
-                test("Test##fireball", Flight::TestSound::kFireball);
-                g.slider("Death Cries of Victims", &c.deathVoiceVolume, 0.0f, 4.0f, "%.2f", 0);
-                test("Test##death", Flight::TestSound::kDeathCry);
-                HelpTooltip("Test: a wolf's death cry");
-                g.slider("Hurt Cries of Victims", &c.hurtVoiceVolume, 0.0f, 4.0f, "%.2f", 0);
-                test("Test##hurt", Flight::TestSound::kHurtCry);
-                HelpTooltip("What you hit: its own hurt cry, or its race's injured sound (creatures) / a hurt line (people) at most every 1.5 s. Test: a wolf");
-                g.slider("Knock-Down Impact", &c.knockImpactVolume, 0.0f, 4.0f, "%.2f", 0);
-                test("Test##knockimpact", Flight::TestSound::kKnockImpact);
-                HelpTooltip("When a low pass knocks someone down: a heavy impact (a giant's club on flesh) (0 = off)");
-                g.slider("Knock-Down Hurt Cry", &c.knockHurtVolume, 0.0f, 4.0f, "%.2f", 0);
-                test("Test##knockhurt", Flight::TestSound::kKnockHurt);
-                HelpTooltip("When a low pass knocks someone down: their hurt cry, or their race's injured sound / a hurt line (0 = off). Test: a wolf");
-                g.slider("Rider's Breathing (Thin Air)", &c.playerVoiceVolume, 0.0f, 4.0f, "%.2f", 0);
-                test("Test##riderbreath", Flight::TestSound::kRiderBreath);
-                HelpTooltip("Breathing while the air runs out (Conditional Expressions' sound, played by this mod)");
-                g.slider("Rider's Hurt Cries (Thin Air)", &c.playerHurtVolume, 0.0f, 4.0f, "%.2f", 0);
-                test("Test##riderhurt", Flight::TestSound::kRiderHurt);
-                HelpTooltip("The rider's hurt sounds while thin air costs health");
-                g.slider("Dragon Movement (Wings, Landing)", &c.dragonMoveVolume, 0.0f, 4.0f, "%.2f", 0);
-                test("Test##dragonmove", Flight::TestSound::kDragonMove);
-                HelpTooltip("Your dragon's wing beats, take-off, landing and steps. 1.00 = the game's own");
-                g.slider("Dragon Taking Damage", &c.dragonHurtVolume, 0.0f, 4.0f, "%.2f", 0);
-                test("Test##dragonhurt", Flight::TestSound::kDragonHurt);
-                HelpTooltip("Your dragon's own sounds when it is hurt. 1.00 = the game's own");
-                g.slider("Dragon Breathing", &c.dragonBreatheVolume, 0.0f, 1.0f, "%.2f", 0);
-                test("Test##dragonbreathe", Flight::TestSound::kDragonBreathe);
-                HelpTooltip("Your dragon's breathing while you ride it. 1.00 = the game's own; back to that when you get off");
-                g.slider("Out of Dragon Mana (Hurt Sound)", &c.outOfManaVolume, 0.0f, 4.0f, "%.2f", 0);
-                test("Test##outofmana", Flight::TestSound::kOutOfMana);
-                HelpTooltip("Dragon hurt sound played when you run out of Dragon Mana (0 = off)");
-                g.slider("Dragon Sonar Roar", &c.radarRoarVolume, 0.0f, 4.0f, "%.2f", 0);
-                test("Test##radarroar", Flight::TestSound::kRadarRoar);
-                HelpTooltip("Volume of the dragon roar when triggering Dragon Sonar (0 = off)");
-                g.slider("Dragon Sonar Pulse (Shout Sound)", &c.radarPulseVolume, 0.0f, 4.0f, "%.2f", 0);
-                g.sameLine(0, -1);
-                if (g.button("Test##radarpulse", {0, 0})) sound::PlayRadarPulse(c.radarPulseVolume);
-                HelpTooltip("Volume of voicepowers_shout03_0010f4f9_1 played on top of the roar during Dragon Sonar (0 = off)");
-                g.slider("Kill Hit Sound", &c.killSoundVolume, 0.0f, 1.0f, "%.3f", 0);
-                g.sameLine(0, -1);
-                if (g.button("Test##killvol", {0, 0})) sound::PlayKill(c.killSoundChoice, c.killSoundVolume);
-            }
-
-            g.sep("Victims, Breath, Kill");
-            g.slider("Victims' Cries: Distance (units, 0 = at the camera)", &c.victimSoundDistance, 0.0f, 2000.0f, "%.0f", 0);
-            HelpTooltip("Death and hurt cries of what you hit are heard from the victim's direction, this far away (closer if the victim is closer): they sound distant instead of in your ear. Raise the volumes above if they get too quiet");
-            g.checkbox("Kill Sound", &c.killSound);
-            HelpTooltip("Kill: a flesh impact sound (vanilla files from Skyrim - Sounds.bsa)");
-            if (c.killSound) {
-                static constexpr BindingChoice kSoundChoices[] = {
-                    {0, "Unarmed flesh impact (wpn_impact_unarmed_flesh_03)"},
-                    {1, "Axe flesh impact (wpn_impact_axe_flesh_03)"},
-                    {2, "Both at the same time (axe + unarmed)"},
-                };
-                if (DrawBindingCombo("Kill Sound File", c.killSoundChoice, kSoundChoices, static_cast<int>(std::size(kSoundChoices)),
-                                     "Which sound plays on a kill"))
-                    sound::Preload(c.killSoundChoice);
-            }
-
-            g.checkbox("Breath Sound Lasts the Whole Breath", &c.breathSoundLoop);
-            HelpTooltip("The breath's loop sound keeps playing for as long as the breath is held (played by this mod; off = left to the game)");
-            g.checkbox("Hear What You Hit and Kill From the Air", &c.deathVoiceNear);
-            HelpTooltip("The hurt and death cries of what you hit are made audible from the dragon (their own cry, else a hurt / death line or their race's sound)");
-
-            g.endTabItem();
-        }
-
-        if (g.beginTabItem("Advanced", nullptr, 0)) {
-            if (g.collapsing("Advanced Button Bindings", 0)) {
-                DrawBindingCombo("Primary Attack (Mouse) - Tap Fireball / Hold Breath", c.fireballButton, kMouseChoices, static_cast<int>(std::size(kMouseChoices)),
-                                 "Tap for Fireball, Hold for continuous zero-gravity Aimed Breath (both flying and landed)");
-                DrawBindingCombo("Secondary Attack (Mouse) - Down Breath / Landed Melee", c.breathButton, kMouseChoices, static_cast<int>(std::size(kMouseChoices)),
-                                 "Flying: Hold for continuous Forward-Down Breath. Landed: click = bite, hold = melee (claws; with A/D held: wing; with S held: tail)");
-                DrawBindingCombo("Target Lock (Keyboard)", c.targetLockKey, kKeyChoices, static_cast<int>(std::size(kKeyChoices)),
-                                 "Optional keyboard key for Target Lock");
-                DrawBindingCombo("Free-Look Hold (Mouse)", c.freeLookMouse, kMouseChoices, static_cast<int>(std::size(kMouseChoices)),
-                                 "Hold to look around freely (especially in First Person) without turning or changing aim. Default Middle Click (tap still does Target Lock)");
-                DrawBindingCombo("Free-Look Hold (Keyboard)", c.freeLookKey, kKeyChoices, static_cast<int>(std::size(kKeyChoices)),
-                                 "Optional keyboard key held for Free-Look");
-                DrawBindingCombo("Free-Look Hold (Controller)", c.gpFreeLookButton, kGamepadChoices, static_cast<int>(std::size(kGamepadChoices)),
-                                 "Optional controller button held for Free-Look");
-                DrawBindingCombo("Primary Attack (Controller)", c.gpPrimaryButton, kGamepadChoices, static_cast<int>(std::size(kGamepadChoices)),
-                                 "Default RT: Tap for Fireball, Hold for continuous Aimed Breath");
-                DrawBindingCombo("Secondary Attack (Controller)", c.gpSecondaryButton, kGamepadChoices, static_cast<int>(std::size(kGamepadChoices)),
-                                 "Default LT: Flying forward-down breath / Landed: tap = bite, hold = melee (stick to a side: wing, down: tail)");
-                DrawBindingCombo("Landing Button (Controller)", c.gpLandButton, kGamepadChoices, static_cast<int>(std::size(kGamepadChoices)),
-                                 "None / Default uses Skyrim's Gameplay Activate button (usually A)");
-            }
-            const char* section = "";
-            bool open = false;
-            for (const auto& p : Params()) {
-                if (std::string_view(section) != p.section) {
-                    section = p.section;
-                    open = g.collapsing(section, 0);
-                }
-                if (!open) continue;
-                DrawParam(p, base);
-            }
-            g.endTabItem();
-        }
-
-        if (g.beginTabItem("Test", nullptr, 0)) {
-            DrawTestTools();
-            g.endTabItem();
-        }
-
-        g.endTabBar();
-    } else {
-        g.sep("Main Settings");
-        g.checkbox("Enable Camera Shake", &c.enableCameraShake);
-        g.checkbox("Enable Controller Rumble", &c.enableRumble);
-        g.checkbox("Use Dragon Mana for Attacks", &c.useDragonMana);
-        g.checkbox("Always Show Mana Bar", &c.manaBarAlwaysShow);
-        g.checkbox("Show Aiming Reticle", &c.showReticle);
-        g.checkbox("Show Control Hints", &c.showHints);
-        g.checkbox("Reticle Flash on Hit", &c.hitReticle);
-        g.checkbox("Reticle Claw X on Kill", &c.killReticle);
-        g.checkbox("Camera Kick on Hit", &c.hitCamShake);
-        g.checkbox("Camera Punch on Kill", &c.killCamPunch);
-        g.checkbox("FOV Kick on Kill", &c.killFovKick);
-        g.checkbox("Kill Sound", &c.killSound);
-        g.checkbox("Limit Head Turn in First Person", &c.fpLimitLook);
-        g.sep("Advanced Settings");
-        const char* section = "";
-        bool open = false;
-        for (const auto& p : Params()) {
-            if (std::string_view(section) != p.section) {
-                section = p.section;
-                open = g.collapsing(section, 0);
-            }
-            if (!open) continue;
-            DrawParam(p, base);
-        }
-        if (g.collapsing("Test", 0)) DrawTestTools();
-    }
+    };
+    page("Flying", [&] { PageFlying(c); });
+    page("Combat", [&] { PageCombat(c); });
+    page("Controls", [&] { PageControls(c); });
+    page("Camera and rider", [&] { PageCamera(c); });
+    page("Screen", [&] { PageScreen(c); });
+    page("Effects", [&] { PageEffects(c); });
+    page("Sounds", [&] { PageSounds(c); });
+    page("All settings", [&] { PageAll(c); });
+    page("Test", [&] { DrawTestTools(); });
+    if (tabs) g.endTabBar();
 }
 
 template <class T>

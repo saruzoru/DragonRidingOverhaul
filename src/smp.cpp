@@ -10,6 +10,20 @@
 
 namespace df::smp {
 namespace {
+bool HasStaticFunction(const char* a_script, const char* a_fn) {
+    auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+    if (!vm) return false;
+    const RE::BSFixedString script(a_script), fn(a_fn);
+    if (!vm->TypeIsValid(script)) return false;
+    RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> type;
+    if (!vm->GetScriptObjectType(script, type) || !type || !type->IsLinkedValid()) return false;
+    const auto* it = type->GetGlobalFuncIter();
+    for (std::uint32_t i = 0; it && i < type->GetNumGlobalFuncs(); ++i) {
+        if (it[i].func && it[i].func->GetName() == fn) return true;
+    }
+    return false;
+}
+
 hdt::PluginInterface* g_hdt = nullptr;
 bool g_gpuSmp = false;
 bool g_ownerAdded = false;
@@ -179,7 +193,7 @@ private:
 
 bool Dispatch(const char* fn, RE::BSScript::IFunctionArguments* args, RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb) {
     auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
-    if (!vm || !vm->TypeIsValid("DynamicHDT")) {
+    if (!vm || !HasStaticFunction("DynamicHDT", fn)) {
         delete args;
         return false;
     }
@@ -219,6 +233,15 @@ void Freeze(RE::Actor* p) {
     SKSE::GetTaskInterface()->AddTask([h]() {
         auto a = h.get();
         if (!a) return;
+        if (!HasStaticFunction("DynamicHDT", "TogglePhysics")) {
+            static bool logged = false;
+            if (!logged) {
+                logged = true;
+                spdlog::warn("FSMP: the installed DynamicHDT script has no TogglePhysics - the rider's SMP physics stay on ("
+                             "Faster HDT-SMP 3.0.0 or newer has it)");
+            }
+            return;
+        }
         g_frozenRoot = a->Get3D(false);
         g_offered = PhysicsCandidates(a.get());
         Toggle(a.get(), g_offered, false);
@@ -258,18 +281,19 @@ void BlockGear(RE::Actor* p, bool a_block) {
     SKSE::GetTaskInterface()->AddTask([h, a_block]() {
         auto a = h.get();
         if (!a) return;
+        const char* fn = a_block ? "AddActorBlock" : "RemoveActorBlock";
         auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
-        if (!vm || !vm->TypeIsValid("IED")) {
+        if (!vm || !HasStaticFunction("IED", fn)) {
             static bool logged = false;
             if (!logged) {
                 logged = true;
-                spdlog::info("IED: its script is not loaded - nothing to switch off");
+                spdlog::info("IED: its script is not loaded or has no {} - nothing to switch off", fn);
             }
             return;
         }
         auto* args = RE::MakeFunctionArguments(std::move(a.get()), RE::BSFixedString("Dragonborn.esm"));
         RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
-        const bool ok = vm->DispatchStaticCall("IED", a_block ? "AddActorBlock" : "RemoveActorBlock", args, none);
+        const bool ok = vm->DispatchStaticCall("IED", fn, args, none);
         spdlog::info("IED: {} for the rider (dispatched={})", a_block ? "switched off" : "switched back on", ok);
     });
 }

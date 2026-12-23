@@ -102,7 +102,7 @@ bool InitLog() {
 }
 
 SKSEPluginInfo(
-    .Version = { 1, 8, 0, 0 },
+    .Version = { 1, 9, 2, 0 },
     .Name = "DragonFlight",
     .Author = "Saruzoru",
     .StructCompatibility = SKSE::StructCompatibility::Independent,
@@ -119,7 +119,7 @@ extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface*
     df::g_pluginHandle = a_skse->GetPluginHandle();
     InitLog();
     df::g_mainThreadId = ::GetCurrentThreadId();
-    spdlog::info("Dragon Riding Overhaul 1.8.0 loading (Skyrim {} [{}])",
+    spdlog::info("Dragon Riding Overhaul 1.9.2 loading (Skyrim {} [{}])",
                  a_skse->RuntimeVersion().string(), REL::Module::IsAE() ? "AE" : "SE");
     InstallPurecallGuard();
 

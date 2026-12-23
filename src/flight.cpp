@@ -694,7 +694,7 @@ const char* ModeName(Mode m) {
 }
 
 Flight& Flight::Get() {
-    static Flight f;
+    static Flight& f = *new Flight();
     return f;
 }
 
@@ -870,6 +870,7 @@ bool Flight::BlockActivate() const {
                          (m == Mode::kLanded && m_grabActive.load()));
 }
 bool Flight::BlockMovement() const {
+    if (FreeCamera()) return false;
     const Mode m = m_mode;
     return m_enabled && (m == Mode::kFlying || m == Mode::kDescending || (m == Mode::kLanded && Cfg().groundControl));
 }
@@ -1178,6 +1179,31 @@ bool Flight::WorldFrozen() {
     return mainObj && mainObj->GetRuntimeData().freezeTime;
 }
 
+bool Flight::FreeCamera() {
+    auto* pc = RE::PlayerCamera::GetSingleton();
+    auto* st = pc ? pc->currentState.get() : nullptr;
+    return st && st->id == RE::CameraState::kFree;
+}
+
+void Flight::ReadAim(const RE::Actor* d) {
+    if (FreeCamera()) {
+        if (!m_freeCamAim) {
+            m_freeCamAim = true;
+            m_freeCamOffset = m_camPos - d->GetPosition();
+            if (!Finite(m_freeCamOffset) || m_freeCamOffset.Length() > 5000.0f) m_freeCamOffset = m_camFwd * -900.0f + RE::NiPoint3{0.0f, 0.0f, 300.0f};
+            spdlog::info("Free camera on: movement keys go to the camera, the dragon keeps its course");
+        }
+        m_camPos = d->GetPosition() + m_freeCamOffset;
+        return;
+    }
+    m_freeCamAim = false;
+    ReadCamera(m_camPos, m_camFwd);
+    if (m_firstPerson.load() && m_fpClampedValid && Finite(m_fpClampedFwd)) {
+        m_camPos = m_fpClampedPos;
+        m_camFwd = m_fpClampedFwd;
+    }
+}
+
 void Flight::Step(RE::Actor* d) {
     perf::Scope perfScope(perf::kStep);
     auto* player = RE::PlayerCharacter::GetSingleton();
@@ -1204,6 +1230,11 @@ void Flight::Step(RE::Actor* d) {
     m_lastDt = dt;
     const Config c = CfgSnapshot();
     InputSnapshot in = Input::Get().Take();
+    if (FreeCamera()) {
+        const bool pad = in.gamepadActive;
+        in = InputSnapshot{};
+        in.gamepadActive = pad;
+    }
     if (c.apEnable && m_dragonID == d->GetFormID()) AutoInput(in, c);
 
     if (m_dragonID != d->GetFormID()) {
@@ -1397,11 +1428,7 @@ void Flight::Step(RE::Actor* d) {
                         }
                     });
                 }
-                ReadCamera(m_camPos, m_camFwd);
-                if (m_firstPerson.load() && m_fpClampedValid && Finite(m_fpClampedFwd)) {
-                    m_camPos = m_fpClampedPos;
-                    m_camFwd = m_fpClampedFwd;
-                }
+                ReadAim(d);
                 if (c.apEnable && (c.apGround || m_apDone)) {
                     const float hy = c.apHeadingDeg * kDeg, ap = clampf(c.apAimPitchDeg, -89.0f, 89.0f) * kDeg;
                     m_camFwd = {std::sin(hy) * std::cos(ap), std::cos(hy) * std::cos(ap), std::sin(ap)};
@@ -1864,7 +1891,7 @@ void Flight::BeginFlight(RE::Actor* d, const char* why) {
     m_modeSince = m_time;
     m_apLegStart = m_time;
     Input::Get().ResolveBindings();
-    if (auto* pl = RE::PlayerCharacter::GetSingleton()) CalibrateCameraAxis(pl->GetPosition() + RE::NiPoint3{0, 0, 100.0f});
+    if (auto* pl = RE::PlayerCharacter::GetSingleton(); pl && !FreeCamera()) CalibrateCameraAxis(pl->GetPosition() + RE::NiPoint3{0, 0, 100.0f});
     spdlog::info("Steering ON ({}) at ({:.0f},{:.0f},{:.0f}) yaw {:.1f} inherited speed {:.0f}", why, pos.x, pos.y,
                  pos.z, m_yaw / kDeg, vel.Length());
 }
@@ -1947,13 +1974,9 @@ RE::NiPoint3 Flight::SweepSolid(RE::Actor* d, const RE::NiPoint3& a_step, const 
 void Flight::FlyStep(RE::Actor* d, float dt, const InputSnapshot& a_in, const Config& c, bool descend) {
     if (dt <= 0.0f) return;
     InputSnapshot in = a_in;
-    ReadCamera(m_camPos, m_camFwd);
-    if (m_firstPerson.load() && m_fpClampedValid && Finite(m_fpClampedFwd)) {
-        m_camPos = m_fpClampedPos;
-        m_camFwd = m_fpClampedFwd;
-    }
+    ReadAim(d);
     float camYaw = std::atan2(m_camFwd.x, m_camFwd.y);
-    float camPitch = std::asin(clampf(m_camFwd.z, -1.0f, 1.0f));
+    float camPitch = m_freeCamAim ? 0.0f : std::asin(clampf(m_camFwd.z, -1.0f, 1.0f));
 
     bool edgeTurning = false;
     if (!descend) {
@@ -3928,7 +3951,7 @@ void Flight::KeepUpright(RE::Actor* d) {
     const std::uint64_t now = ::GetTickCount64();
     if (upZ >= 0.5f && !anglesOff) {
         static RE::NiAVObject* s_comRoot = nullptr;
-        static RE::NiPointer<RE::NiAVObject> s_com;
+        static auto& s_com = *new RE::NiPointer<RE::NiAVObject>();
         if (root != s_comRoot) {
             s_comRoot = root;
             s_com = RE::NiPointer<RE::NiAVObject>(root->GetObjectByName(RE::BSFixedString("NPC COM [COM ]")));
